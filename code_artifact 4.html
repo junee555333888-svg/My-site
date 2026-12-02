@@ -1,0 +1,1473 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>종목 실시간 모니터링 대시보드</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Pretendard', 'Segoe UI', 'Roboto', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Dark slate base theme and custom interactive styles */
+    html, body {
+      background-color: #090d16;
+      color: #f8fafc;
+      overflow-x: hidden;
+    }
+
+    .panel-card {
+      background: linear-gradient(180deg, rgba(17, 24, 39, 0.96) 0%, rgba(12, 18, 30, 0.98) 100%);
+      border: 1px solid rgba(51, 65, 85, 0.72);
+      box-shadow: 0 14px 32px -16px rgba(0, 0, 0, 0.85);
+    }
+
+    .panel-card-selected {
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45), 0 16px 34px -14px rgba(14, 165, 233, 0.28);
+    }
+
+    .btn-sky {
+      background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
+      color: #04121e;
+    }
+
+    .btn-sky:hover {
+      filter: brightness(1.08);
+    }
+
+    .btn-amber {
+      background: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
+      color: #1c1202;
+    }
+
+    .btn-amber:hover {
+      filter: brightness(1.08);
+    }
+
+    .btn-emerald {
+      background: linear-gradient(135deg, #34d399 0%, #059669 100%);
+      color: #031810;
+    }
+
+    .btn-emerald:hover {
+      filter: brightness(1.08);
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.8); }
+    }
+
+    .pulse-dot {
+      animation: pulseDot 2s ease-in-out infinite;
+    }
+
+    canvas#trendCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: pan-y;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-sky-500/30 selection:text-sky-200">
+  <div class="max-w-6xl mx-auto px-3.5 sm:px-6 py-5 sm:py-8 space-y-5">
+
+    <!-- 상단 헤더: 데이터 소스 배너, 상태 배지, 20초 자동 갱신 타이머 및 수동 갱신 -->
+    <header class="panel-card rounded-2xl p-4 sm:p-6 space-y-4">
+      <div
+        id="dataSourceBanner"
+        class="rounded-xl px-3.5 py-3 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-sky-500/10 border-sky-500/35 text-sky-200"
+      >
+        <div class="flex items-start sm:items-center gap-2.5 min-w-0">
+          <span
+            id="feedModeTag"
+            class="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-sky-500/20 text-sky-200 border border-sky-400/35 shrink-0"
+          >
+            CHECKING
+          </span>
+          <div class="min-w-0">
+            <div id="dataSourceBannerTitle" class="text-xs sm:text-sm font-bold text-white">
+              Cloudflare Workers 실시간 릴레이 연결 확인 중
+            </div>
+            <div id="dataSourceBannerDesc" class="text-[11px] sm:text-xs text-slate-300 break-all">
+              릴레이 엔드포인트: https://still-shape-df6d.junee555333888.workers.dev/?symbols=030200.KS,005930.KS,004000.KS,NVDA,TSLA,SPCX,KRW=X
+            </div>
+          </div>
+        </div>
+        <span id="feedSourceBadgeText" class="text-[11px] font-mono text-sky-200 shrink-0">
+          연결 확인 중
+        </span>
+      </div>
+
+      <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div class="space-y-2 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <span
+              id="statusBadge"
+              class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/35"
+            >
+              <span id="statusDot" class="w-2 h-2 rounded-full bg-amber-400 pulse-dot"></span>
+              <span id="statusText">시세 연동 확인 중...</span>
+            </span>
+
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-sky-500/10 text-sky-200 border border-sky-500/30 font-mono">
+              자동 조회: <strong id="countdownLabel" class="ml-1.5 text-sky-300">20초 후 갱신</strong>
+            </span>
+
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-slate-900 text-slate-200 border border-slate-700 font-mono">
+              USD/KRW 환율: <strong id="fxLabel" class="ml-1.5 text-emerald-300">1,326.00원</strong>
+            </span>
+
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-slate-900 text-slate-300 border border-slate-700 font-mono">
+              갱신: <strong id="lastSyncLabel" class="ml-1.5 text-slate-100">-</strong>
+            </span>
+          </div>
+
+          <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-white">
+            종목 실시간 모니터링 대시보드
+          </h1>
+          <p class="text-xs sm:text-sm text-slate-400 leading-relaxed">
+            KT(030200.KS) · 삼성전자(005930.KS) · 롯데정밀화학(004000.KS) · NVDA · TSLA · SPCX · USD/KRW 환율(KRW=X) 실시간 시세·그래프·로그
+          </p>
+        </div>
+
+        <div class="flex flex-wrap gap-2.5 shrink-0">
+          <button
+            id="toggleAutoBtn"
+            type="button"
+            class="btn-amber px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer active:scale-[0.99] whitespace-nowrap"
+          >
+            자동 조회 일시정지
+          </button>
+          <button
+            id="manualFetchBtn"
+            type="button"
+            class="btn-sky px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer active:scale-[0.99] whitespace-nowrap"
+          >
+            지금 조회
+          </button>
+        </div>
+      </div>
+
+      <!-- 안내 메시지 박스 (alert/confirm 대체) -->
+      <div id="noticeBox" class="hidden px-4 py-2.5 rounded-xl text-xs sm:text-sm border" role="status" aria-live="polite"></div>
+    </header>
+
+    <!-- 종목 시세 카드 그리드 (주식 6종 + USD/KRW 환율 KRW=X) -->
+    <section aria-label="종목 및 환율 시세 카드">
+      <div id="quoteCardsGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4"></div>
+    </section>
+
+    <!-- 선택 종목 전환 탭 -->
+    <nav aria-label="모니터링 대상 탭" class="panel-card rounded-2xl p-2.5">
+      <div id="quoteTabsList" class="flex items-center gap-2 overflow-x-auto pb-1"></div>
+    </nav>
+
+    <!-- 선택 종목 상세 시세 + 고해상도 캔버스 시세 그래프 & 변동 로그 -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+      <!-- 왼쪽(4컬럼): 선택 종목 현재가·전일 대비·전일 종가 요약 -->
+      <div class="lg:col-span-4 panel-card rounded-2xl p-4 sm:p-6 flex flex-col justify-between space-y-5 min-w-0">
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-2 pb-4 border-b border-slate-800/90">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 id="selectedQuoteTitle" class="text-lg sm:text-xl font-bold text-white truncate">KT</h2>
+                <span
+                  id="selectedQuoteTicker"
+                  class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-slate-900 border border-slate-700 text-sky-300"
+                >
+                  030200.KS
+                </span>
+              </div>
+              <p id="selectedQuoteDiff" class="text-xs sm:text-sm text-slate-400 mt-1.5">전일 대비 계산 중</p>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-950/90 border border-slate-800/90 p-4 space-y-1">
+            <div class="text-[11px] text-slate-400">현재 시세</div>
+            <div id="selectedQuotePrice" class="text-base sm:text-lg font-extrabold font-mono text-white break-words">-</div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-xl bg-slate-950/85 border border-slate-800/90 p-3.5">
+              <div class="text-[11px] text-slate-400">전일 종가</div>
+              <div id="selectedPrevClose" class="text-xs sm:text-sm font-bold font-mono text-slate-200 mt-1 break-words">-</div>
+            </div>
+            <div class="rounded-xl bg-slate-950/85 border border-slate-800/90 p-3.5">
+              <div class="text-[11px] text-slate-400">기준 통화</div>
+              <div id="selectedCurrency" class="text-xs sm:text-sm font-bold font-mono text-sky-300 mt-1">KRW</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-xl bg-slate-950/75 border border-slate-800/80 p-3.5 text-xs text-slate-400 leading-relaxed">
+          미국 종목(NVDA, TSLA, SPCX)은 <span id="detailFxHint" class="font-mono text-emerald-300">KRW=X</span> 환율을 반영해 달러($)와 원화(₩)를 함께 표시합니다.
+        </div>
+      </div>
+
+      <!-- 오른쪽(8컬럼): 고해상도 캔버스 시세 추이 그래프 & 변동 로그 테이블 -->
+      <div class="lg:col-span-8 panel-card rounded-2xl p-4 sm:p-6 flex flex-col justify-between space-y-5 min-w-0">
+        <!-- 실시간 시세 추이 그래프 -->
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 id="chartHeading" class="text-sm sm:text-base font-bold text-white">
+                KT 실시간 시세 추이 그래프
+              </h2>
+              <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5">
+                전일 종가 기준선 대비 추이 · 마우스 오버 또는 터치로 시점별 시세·환산 원화·변동폭 확인
+              </p>
+            </div>
+            <span
+              id="chartBaselinePill"
+              class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-mono bg-slate-900 border border-slate-700 text-amber-300"
+            >
+              전일 종가: -
+            </span>
+          </div>
+
+          <div
+            id="trendCanvasWrap"
+            class="relative w-full h-60 sm:h-64 rounded-xl bg-slate-950/95 border border-slate-800/90 overflow-hidden select-none"
+          >
+            <canvas id="trendCanvas"></canvas>
+
+            <div
+              id="chartHoverBox"
+              class="hidden pointer-events-none absolute z-20 px-3 py-2 rounded-xl bg-slate-900/95 border border-slate-600 shadow-xl backdrop-blur-sm text-xs space-y-1 min-w-[195px]"
+            >
+              <div id="hoverTimeText" class="font-mono text-[11px] text-slate-400">-</div>
+              <div id="hoverPriceText" class="font-mono font-bold text-white text-xs sm:text-sm">-</div>
+              <div id="hoverDeltaText" class="font-mono text-[11px]">-</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 시세 변동 로그 테이블 -->
+        <div class="space-y-3 pt-2 border-t border-slate-800/90">
+          <div class="flex items-center justify-between gap-2">
+            <h3 id="logTitleText" class="text-sm font-bold text-white">
+              시세 변동 로그 (0건)
+            </h3>
+            <button
+              id="clearLogsBtn"
+              type="button"
+              class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 transition cursor-pointer whitespace-nowrap"
+            >
+              로그 초기화
+            </button>
+          </div>
+
+          <div class="overflow-x-auto max-h-64 overflow-y-auto rounded-xl border border-slate-800/90 bg-slate-950/80">
+            <table class="w-full text-xs text-left">
+              <thead class="sticky top-0 z-10 bg-slate-900/95 text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">시각</th>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">시세</th>
+                  <th class="py-2.5 px-3 font-medium whitespace-nowrap">직전 대비</th>
+                  <th class="py-2.5 px-3 font-medium text-right whitespace-nowrap">전일 종가 대비</th>
+                </tr>
+              </thead>
+              <tbody id="logRowsBody" class="divide-y divide-slate-800/60"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Target symbols & Cloudflare Worker relay URL
+      const SYMBOLS = ['030200.KS', '005930.KS', '004000.KS', 'NVDA', 'TSLA', 'SPCX', 'KRW=X'];
+      const WORKER_RELAY_URL = `https://still-shape-df6d.junee555333888.workers.dev/?symbols=${SYMBOLS.join(',')}`;
+      const FX_TICKER = 'KRW=X';
+      const AUTO_INTERVAL_SEC = 20;
+      const MAX_LOG_ITEMS = 60;
+      const FALLBACK_USD_KRW = 1326.0;
+
+      const STORAGE_KEY_LOGS = 'quote_tracker_logs_v2';
+      const STORAGE_KEY_META = 'quote_tracker_meta_v2';
+
+      // Ordered list of tracked instruments (6 stocks + USD/KRW FX)
+      const QUOTE_META = [
+        {
+          id: '030200.KS',
+          name: 'KT',
+          shortName: 'KT',
+          currency: 'KRW',
+          convertToKrw: false,
+          initialPrice: 43550,
+          initialPrevClose: 43600
+        },
+        {
+          id: '005930.KS',
+          name: '삼성전자',
+          shortName: '삼성전자',
+          currency: 'KRW',
+          convertToKrw: false,
+          initialPrice: 195450,
+          initialPrevClose: 193200
+        },
+        {
+          id: '004000.KS',
+          name: '롯데정밀화학',
+          shortName: '롯데정밀화학',
+          currency: 'KRW',
+          convertToKrw: false,
+          initialPrice: 31650,
+          initialPrevClose: 31700
+        },
+        {
+          id: 'NVDA',
+          name: 'NVDA',
+          shortName: 'NVDA',
+          currency: 'USD',
+          convertToKrw: true,
+          initialPrice: 156.67,
+          initialPrevClose: 152.55
+        },
+        {
+          id: 'TSLA',
+          name: 'TSLA',
+          shortName: 'TSLA',
+          currency: 'USD',
+          convertToKrw: true,
+          initialPrice: 424.46,
+          initialPrevClose: 413.73
+        },
+        {
+          id: 'SPCX',
+          name: 'SPCX',
+          shortName: 'SPCX',
+          currency: 'USD',
+          convertToKrw: true,
+          initialPrice: 137.5,
+          initialPrevClose: 137.92
+        },
+        {
+          id: 'KRW=X',
+          name: 'USD/KRW 환율',
+          shortName: 'USD/KRW',
+          currency: 'KRW',
+          convertToKrw: false,
+          initialPrice: 1326.0,
+          initialPrevClose: 1324.5
+        }
+      ];
+
+      function nowClockStr(dateObj = new Date()) {
+        return dateObj.toTimeString().slice(0, 8);
+      }
+
+      // Generate initial points from previous close to initial price so graph and log render immediately
+      function createSeedTicks(meta) {
+        const nowMs = Date.now();
+        const startVal = meta.initialPrevClose;
+        const endVal = meta.initialPrice;
+        const steps = [0, 0.25, 0.18, 0.54, 0.72, 0.88, 1];
+        const newestFirst = [];
+        let prev = startVal;
+
+        steps.forEach((ratio, idx) => {
+          const tickDate = new Date(nowMs - (steps.length - 1 - idx) * AUTO_INTERVAL_SEC * 1000);
+          const raw = startVal + (endVal - startVal) * ratio;
+          const rounded =
+            meta.currency === 'KRW'
+              ? meta.id === FX_TICKER
+                ? Math.max(500, Number(raw.toFixed(2)))
+                : Math.max(100, Math.round(raw / 50) * 50)
+              : Math.max(0.01, Number(raw.toFixed(2)));
+          const delta = idx === 0 ? 0 : Number((rounded - prev).toFixed(4));
+          prev = rounded;
+
+          newestFirst.unshift({
+            time: nowClockStr(tickDate),
+            price: rounded,
+            delta
+          });
+        });
+
+        return newestFirst;
+      }
+
+      function readJson(key) {
+        try {
+          const raw = localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : null;
+        } catch (_err) {
+          return null;
+        }
+      }
+
+      function writeJson(key, value) {
+        try {
+          localStorage.setItem(key, JSON.stringify(value));
+        } catch (_err) {
+          // Ignore storage quota or sandbox restrictions
+        }
+      }
+
+      function buildInitialState() {
+        const savedLogs = readJson(STORAGE_KEY_LOGS) || {};
+        const savedMeta = readJson(STORAGE_KEY_META) || {};
+
+        const fx =
+          Number.isFinite(Number(savedMeta.fx)) && Number(savedMeta.fx) > 0
+            ? Number(savedMeta.fx)
+            : FALLBACK_USD_KRW;
+
+        const items = QUOTE_META.map((meta) => {
+          const rawLogs = Array.isArray(savedLogs[meta.id]) ? savedLogs[meta.id] : [];
+          const cleanLogs = rawLogs
+            .filter((row) => row && Number.isFinite(Number(row.price)) && Number(row.price) > 0)
+            .slice(0, MAX_LOG_ITEMS)
+            .map((row) => ({
+              time: typeof row.time === 'string' ? row.time : nowClockStr(),
+              price: Number(row.price),
+              delta: Number.isFinite(Number(row.delta)) ? Number(row.delta) : 0
+            }));
+
+          const logs = cleanLogs.length >= 2 ? cleanLogs : createSeedTicks(meta);
+          const currentPrice = logs.length > 0 ? logs[0].price : meta.initialPrice;
+
+          return {
+            ...meta,
+            price: currentPrice,
+            prevClose: meta.initialPrevClose,
+            logs
+          };
+        });
+
+        const selectedValid = items.some((item) => item.id === savedMeta.selectedId);
+
+        return {
+          selectedId: selectedValid ? savedMeta.selectedId : '030200.KS',
+          autoRefresh: typeof savedMeta.autoRefresh === 'boolean' ? savedMeta.autoRefresh : true,
+          countdown: AUTO_INTERVAL_SEC,
+          fx,
+          lastSync: typeof savedMeta.lastSync === 'string' ? savedMeta.lastSync : '-',
+          connMode: 'connecting',
+          connLabel: '연결 확인 중...',
+          sourceDetail: 'Cloudflare Workers 릴레이 연결 확인 중',
+          items
+        };
+      }
+
+      const appState = buildInitialState();
+      let timerHandle = null;
+      let fetchingNow = false;
+
+      const chartState = {
+        hoverIdx: -1,
+        coords: []
+      };
+
+      const el = {
+        dataSourceBanner: document.getElementById('dataSourceBanner'),
+        feedModeTag: document.getElementById('feedModeTag'),
+        dataSourceBannerTitle: document.getElementById('dataSourceBannerTitle'),
+        dataSourceBannerDesc: document.getElementById('dataSourceBannerDesc'),
+        feedSourceBadgeText: document.getElementById('feedSourceBadgeText'),
+        statusBadge: document.getElementById('statusBadge'),
+        statusDot: document.getElementById('statusDot'),
+        statusText: document.getElementById('statusText'),
+        countdownLabel: document.getElementById('countdownLabel'),
+        fxLabel: document.getElementById('fxLabel'),
+        lastSyncLabel: document.getElementById('lastSyncLabel'),
+        toggleAutoBtn: document.getElementById('toggleAutoBtn'),
+        manualFetchBtn: document.getElementById('manualFetchBtn'),
+        noticeBox: document.getElementById('noticeBox'),
+        quoteCardsGrid: document.getElementById('quoteCardsGrid'),
+        quoteTabsList: document.getElementById('quoteTabsList'),
+        selectedQuoteTitle: document.getElementById('selectedQuoteTitle'),
+        selectedQuoteTicker: document.getElementById('selectedQuoteTicker'),
+        selectedQuoteDiff: document.getElementById('selectedQuoteDiff'),
+        selectedQuotePrice: document.getElementById('selectedQuotePrice'),
+        selectedPrevClose: document.getElementById('selectedPrevClose'),
+        selectedCurrency: document.getElementById('selectedCurrency'),
+        detailFxHint: document.getElementById('detailFxHint'),
+        chartHeading: document.getElementById('chartHeading'),
+        chartBaselinePill: document.getElementById('chartBaselinePill'),
+        trendCanvasWrap: document.getElementById('trendCanvasWrap'),
+        trendCanvas: document.getElementById('trendCanvas'),
+        chartHoverBox: document.getElementById('chartHoverBox'),
+        hoverTimeText: document.getElementById('hoverTimeText'),
+        hoverPriceText: document.getElementById('hoverPriceText'),
+        hoverDeltaText: document.getElementById('hoverDeltaText'),
+        logTitleText: document.getElementById('logTitleText'),
+        clearLogsBtn: document.getElementById('clearLogsBtn'),
+        logRowsBody: document.getElementById('logRowsBody')
+      };
+
+      function saveStateToStorage() {
+        const logsMap = {};
+        appState.items.forEach((item) => {
+          logsMap[item.id] = item.logs.slice(0, MAX_LOG_ITEMS);
+        });
+
+        writeJson(STORAGE_KEY_LOGS, logsMap);
+        writeJson(STORAGE_KEY_META, {
+          selectedId: appState.selectedId,
+          autoRefresh: appState.autoRefresh,
+          fx: appState.fx,
+          lastSync: appState.lastSync
+        });
+      }
+
+      function getFxRate() {
+        return Number.isFinite(Number(appState.fx)) && Number(appState.fx) > 0
+          ? Number(appState.fx)
+          : FALLBACK_USD_KRW;
+      }
+
+      // Format KRW stocks, KRW=X FX rate, or USD stocks with KRW conversion
+      function formatQuoteValue(value, item) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return '-';
+
+        if (item.currency === 'KRW') {
+          if (item.id === FX_TICKER) {
+            return `${n.toLocaleString('ko-KR', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2
+            })}원`;
+          }
+          return `${Math.round(n).toLocaleString('ko-KR')}원`;
+        }
+
+        const usdStr = `$${n.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        })}`;
+
+        if (item.convertToKrw) {
+          const krwStr = `${Math.round(n * getFxRate()).toLocaleString('ko-KR')}원`;
+          return `${usdStr} (${krwStr})`;
+        }
+
+        return usdStr;
+      }
+
+      function formatAxisValue(value, item) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return '';
+        if (item.currency === 'KRW') {
+          if (item.id === FX_TICKER) {
+            return `${n.toLocaleString('ko-KR', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2
+            })}원`;
+          }
+          return `${Math.round(n).toLocaleString('ko-KR')}원`;
+        }
+        return `$${n.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        })}`;
+      }
+
+      function formatSignedDelta(value, item, includeKrwForUsd) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return '-';
+        const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+        const abs = Math.abs(n);
+
+        if (item.currency === 'KRW') {
+          if (item.id === FX_TICKER) {
+            return `${sign}${abs.toLocaleString('ko-KR', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2
+            })}원`;
+          }
+          return `${sign}${Math.round(abs).toLocaleString('ko-KR')}원`;
+        }
+
+        const usdPart = `${sign}$${abs.toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        })}`;
+
+        if (includeKrwForUsd && item.convertToKrw) {
+          const krwPart = `${sign}${Math.round(abs * getFxRate()).toLocaleString('ko-KR')}원`;
+          return `${usdPart} (${krwPart})`;
+        }
+
+        return usdPart;
+      }
+
+      function formatPct(pct) {
+        const n = Number(pct);
+        if (!Number.isFinite(n)) return '0.00%';
+        return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
+      }
+
+      function getActiveItem() {
+        return appState.items.find((item) => item.id === appState.selectedId) || appState.items[0];
+      }
+
+      function showNotice(msg, tone) {
+        if (!el.noticeBox) return;
+        const palette = {
+          info: 'bg-sky-500/10 text-sky-200 border-sky-500/30',
+          success: 'bg-emerald-500/10 text-emerald-200 border-emerald-500/30',
+          warn: 'bg-amber-500/10 text-amber-200 border-amber-500/30',
+          error: 'bg-rose-500/10 text-rose-200 border-rose-500/30'
+        };
+        el.noticeBox.className = `px-4 py-2.5 rounded-xl text-xs sm:text-sm border ${palette[tone] || palette.info}`;
+        el.noticeBox.textContent = msg;
+        el.noticeBox.classList.remove('hidden');
+      }
+
+      function appendQuoteTick(item, nextPrice, timeLabel) {
+        const numeric = Number(nextPrice);
+        if (!Number.isFinite(numeric) || numeric <= 0) return;
+
+        const prevTickPrice = item.logs.length > 0 ? item.logs[0].price : item.price;
+        const delta = Number((numeric - prevTickPrice).toFixed(4));
+        item.price = numeric;
+
+        item.logs.unshift({
+          time: timeLabel,
+          price: numeric,
+          delta
+        });
+
+        if (item.logs.length > MAX_LOG_ITEMS) {
+          item.logs.length = MAX_LOG_ITEMS;
+        }
+      }
+
+      function renderHeaderAndSourceBanner() {
+        const fxFormatted = `${getFxRate().toLocaleString('ko-KR', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        })}원`;
+
+        if (el.countdownLabel) {
+          el.countdownLabel.textContent = appState.autoRefresh
+            ? `${appState.countdown}초 후 갱신`
+            : '일시정지';
+        }
+        if (el.fxLabel) el.fxLabel.textContent = fxFormatted;
+        if (el.detailFxHint) el.detailFxHint.textContent = `KRW=X (${fxFormatted})`;
+        if (el.lastSyncLabel) el.lastSyncLabel.textContent = appState.lastSync || '-';
+
+        if (
+          el.dataSourceBanner &&
+          el.feedModeTag &&
+          el.dataSourceBannerTitle &&
+          el.dataSourceBannerDesc &&
+          el.feedSourceBadgeText
+        ) {
+          if (appState.connMode === 'live') {
+            el.dataSourceBanner.className =
+              'rounded-xl px-3.5 py-3 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-emerald-500/10 border-emerald-500/35 text-emerald-200';
+            el.feedModeTag.className =
+              'px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/35 shrink-0';
+            el.feedModeTag.textContent = 'LIVE RELAY';
+            el.dataSourceBannerTitle.textContent = '실시간 Cloudflare Workers 릴레이 연동 중';
+            el.dataSourceBannerDesc.textContent = `실시간 데이터 소스: ${WORKER_RELAY_URL}`;
+            el.feedSourceBadgeText.textContent = `실시간 시세 반영 (${appState.lastSync || '-'})`;
+          } else if (appState.connMode === 'fallback') {
+            el.dataSourceBanner.className =
+              'rounded-xl px-3.5 py-3 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-amber-500/10 border-amber-500/35 text-amber-200';
+            el.feedModeTag.className =
+              'px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-amber-500/20 text-amber-200 border border-amber-400/35 shrink-0';
+            el.feedModeTag.textContent = 'FALLBACK / SIM';
+            el.dataSourceBannerTitle.textContent =
+              '폴백 / 시뮬레이션 데이터 모드 (네트워크·CORS·샌드박스 제한 또는 폴백 응답)';
+            el.dataSourceBannerDesc.textContent = `${appState.sourceDetail || '외부 릴레이 연결이 실패하여 폴백 시세를 표시합니다.'} · 릴레이: ${WORKER_RELAY_URL}`;
+            el.feedSourceBadgeText.textContent = '폴백·시뮬레이션 시세';
+          } else {
+            el.dataSourceBanner.className =
+              'rounded-xl px-3.5 py-3 border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-sky-500/10 border-sky-500/35 text-sky-200';
+            el.feedModeTag.className =
+              'px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-sky-500/20 text-sky-200 border border-sky-400/35 shrink-0';
+            el.feedModeTag.textContent = 'CHECKING';
+            el.dataSourceBannerTitle.textContent = 'Cloudflare Workers 실시간 릴레이 연결 확인 중';
+            el.dataSourceBannerDesc.textContent = `릴레이 엔드포인트: ${WORKER_RELAY_URL}`;
+            el.feedSourceBadgeText.textContent = '연결 확인 중';
+          }
+        }
+
+        if (el.statusBadge && el.statusDot && el.statusText) {
+          if (appState.connMode === 'live') {
+            el.statusBadge.className =
+              'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/35';
+            el.statusDot.className = 'w-2 h-2 rounded-full bg-emerald-400 pulse-dot';
+          } else {
+            el.statusBadge.className =
+              'inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/35';
+            el.statusDot.className =
+              appState.connMode === 'connecting'
+                ? 'w-2 h-2 rounded-full bg-amber-400 pulse-dot'
+                : 'w-2 h-2 rounded-full bg-amber-400';
+          }
+          el.statusText.textContent = appState.connLabel;
+        }
+
+        if (el.toggleAutoBtn) {
+          if (appState.autoRefresh) {
+            el.toggleAutoBtn.textContent = '자동 조회 일시정지';
+            el.toggleAutoBtn.className =
+              'btn-amber px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer active:scale-[0.99] whitespace-nowrap';
+          } else {
+            el.toggleAutoBtn.textContent = '자동 조회 재개';
+            el.toggleAutoBtn.className =
+              'btn-emerald px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer active:scale-[0.99] whitespace-nowrap';
+          }
+        }
+      }
+
+      function renderCardsAndTabs() {
+        const active = getActiveItem();
+
+        if (el.quoteCardsGrid) {
+          el.quoteCardsGrid.innerHTML = appState.items
+            .map((item) => {
+              const selected = item.id === active.id;
+              const dayDelta = item.price - (item.prevClose || item.price);
+              const dayPct = item.prevClose > 0 ? (dayDelta / item.prevClose) * 100 : 0;
+              const arrow = dayDelta > 0 ? '▲' : dayDelta < 0 ? '▼' : '•';
+              const dayTone =
+                dayDelta > 0 ? 'text-emerald-400' : dayDelta < 0 ? 'text-rose-400' : 'text-slate-400';
+
+              return `
+                <button
+                  type="button"
+                  data-select-id="${item.id}"
+                  class="quote-select-btn text-left panel-card rounded-2xl p-4 space-y-3 transition cursor-pointer min-w-0 ${
+                    selected ? 'panel-card-selected' : 'hover:border-slate-500'
+                  }"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <span class="text-sm sm:text-base font-bold text-white truncate block">${item.name}</span>
+                      <span class="text-[11px] font-mono text-slate-400">${item.id}</span>
+                    </div>
+                    <span class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-900 border border-slate-700/80 text-slate-300 shrink-0">
+                      ${item.currency}
+                    </span>
+                  </div>
+
+                  <div class="space-y-1">
+                    <div class="text-sm sm:text-base font-extrabold font-mono text-white break-words">
+                      ${formatQuoteValue(item.price, item)}
+                    </div>
+                    <div class="text-xs font-mono ${dayTone}">
+                      ${arrow} ${formatSignedDelta(dayDelta, item, item.convertToKrw)} (${formatPct(dayPct)})
+                    </div>
+                  </div>
+                </button>
+              `;
+            })
+            .join('');
+        }
+
+        if (el.quoteTabsList) {
+          el.quoteTabsList.innerHTML = appState.items
+            .map((item) => {
+              const isSel = item.id === active.id;
+              return `
+                <button
+                  type="button"
+                  data-select-id="${item.id}"
+                  class="quote-select-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+                    isSel
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'bg-slate-900/90 hover:bg-slate-800 text-slate-300 border border-slate-700/80'
+                  }"
+                >
+                  ${item.shortName}
+                </button>
+              `;
+            })
+            .join('');
+        }
+
+        document.querySelectorAll('.quote-select-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const targetId = btn.getAttribute('data-select-id');
+            if (targetId && targetId !== appState.selectedId) {
+              appState.selectedId = targetId;
+              chartState.hoverIdx = -1;
+              hideHoverTooltip();
+              renderAllViews();
+              saveStateToStorage();
+            }
+          });
+        });
+      }
+
+      function renderDetailAndLogTable() {
+        const item = getActiveItem();
+        if (!item) return;
+
+        const prevClose = item.prevClose > 0 ? item.prevClose : item.price;
+        const dayDelta = item.price - prevClose;
+        const dayPct = prevClose > 0 ? (dayDelta / prevClose) * 100 : 0;
+        const dayArrow = dayDelta > 0 ? '▲' : dayDelta < 0 ? '▼' : '•';
+        const dayTone =
+          dayDelta > 0 ? 'text-emerald-400' : dayDelta < 0 ? 'text-rose-400' : 'text-slate-300';
+
+        if (el.selectedQuoteTitle) el.selectedQuoteTitle.textContent = item.name;
+        if (el.selectedQuoteTicker) el.selectedQuoteTicker.textContent = item.id;
+        if (el.selectedQuotePrice) {
+          el.selectedQuotePrice.textContent = formatQuoteValue(item.price, item);
+        }
+        if (el.selectedPrevClose) {
+          el.selectedPrevClose.textContent = formatQuoteValue(prevClose, item);
+        }
+        if (el.selectedCurrency) el.selectedCurrency.textContent = item.currency;
+
+        if (el.selectedQuoteDiff) {
+          el.selectedQuoteDiff.innerHTML = `전일 종가 대비 <span class="font-mono font-semibold ${dayTone}">${dayArrow} ${formatSignedDelta(
+            dayDelta,
+            item,
+            true
+          )} (${formatPct(dayPct)})</span>`;
+        }
+
+        if (el.chartHeading) {
+          el.chartHeading.textContent = `${item.name} 실시간 시세 추이 그래프`;
+        }
+        if (el.chartBaselinePill) {
+          el.chartBaselinePill.textContent = `전일 종가: ${formatQuoteValue(prevClose, item)}`;
+        }
+
+        if (el.logTitleText) {
+          el.logTitleText.textContent = `${item.shortName} 시세 변동 로그 (${item.logs.length}건)`;
+        }
+
+        if (el.logRowsBody) {
+          if (!item.logs.length) {
+            el.logRowsBody.innerHTML = `
+              <tr>
+                <td colspan="4" class="py-6 text-center text-slate-500">
+                  기록된 시세 변동 로그가 없습니다.
+                </td>
+              </tr>
+            `;
+          } else {
+            el.logRowsBody.innerHTML = item.logs
+              .map((row) => {
+                const dTone =
+                  row.delta > 0 ? 'text-emerald-400' : row.delta < 0 ? 'text-rose-400' : 'text-slate-400';
+                const dArrow = row.delta > 0 ? '▲ ' : row.delta < 0 ? '▼ ' : '';
+
+                const fromPrev = row.price - prevClose;
+                const pctFromPrev = prevClose > 0 ? (fromPrev / prevClose) * 100 : 0;
+                const pTone =
+                  fromPrev > 0 ? 'text-emerald-400' : fromPrev < 0 ? 'text-rose-400' : 'text-slate-400';
+
+                return `
+                  <tr class="hover:bg-slate-900/60 transition-colors">
+                    <td class="py-2.5 px-3 font-mono text-slate-400 whitespace-nowrap">${row.time}</td>
+                    <td class="py-2.5 px-3 font-mono font-semibold text-white whitespace-nowrap">${formatQuoteValue(
+                      row.price,
+                      item
+                    )}</td>
+                    <td class="py-2.5 px-3 font-mono ${dTone} whitespace-nowrap">${dArrow}${formatSignedDelta(
+                      row.delta,
+                      item,
+                      false
+                    )}</td>
+                    <td class="py-2.5 px-3 font-mono text-right ${pTone} whitespace-nowrap">${formatSignedDelta(
+                      fromPrev,
+                      item,
+                      true
+                    )} (${formatPct(pctFromPrev)})</td>
+                  </tr>
+                `;
+              })
+              .join('');
+          }
+        }
+      }
+
+      // High-DPI responsive canvas trend graph with hover and touch crosshair
+      function renderTrendCanvas() {
+        const canvas = el.trendCanvas;
+        const wrap = el.trendCanvasWrap;
+        if (!canvas || !wrap) return;
+
+        const rect = wrap.getBoundingClientRect();
+        const w = Math.max(rect.width, wrap.clientWidth || 300);
+        const h = Math.max(rect.height, wrap.clientHeight || 240);
+        if (w <= 0 || h <= 0) return;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const pxW = Math.floor(w * dpr);
+        const pxH = Math.floor(h * dpr);
+        if (canvas.width !== pxW || canvas.height !== pxH) {
+          canvas.width = pxW;
+          canvas.height = pxH;
+        }
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+
+        const item = getActiveItem();
+        if (!item) {
+          ctx.restore();
+          return;
+        }
+
+        const series = [...item.logs].reverse();
+        if (series.length === 0) {
+          series.push({ time: nowClockStr(), price: item.price, delta: 0 });
+        }
+        if (series.length === 1) {
+          series.unshift({ time: '전일종가', price: item.prevClose || series[0].price, delta: 0 });
+        }
+
+        const baseline = item.prevClose > 0 ? item.prevClose : series[0].price;
+        const latestPrice = series[series.length - 1].price;
+        const aboveBaseline = latestPrice >= baseline;
+
+        const lineStroke = aboveBaseline ? '#10b981' : '#f43f5e';
+        const fillTop = aboveBaseline ? 'rgba(16, 185, 129, 0.28)' : 'rgba(244, 63, 94, 0.28)';
+        const fillBottom = aboveBaseline ? 'rgba(16, 185, 129, 0.01)' : 'rgba(244, 63, 94, 0.01)';
+
+        const values = series.map((pt) => pt.price).concat([baseline]);
+        let minVal = Math.min(...values);
+        let maxVal = Math.max(...values);
+
+        if (Math.abs(maxVal - minVal) < 1e-6) {
+          const pad = Math.max(
+            Math.abs(maxVal) * 0.01,
+            item.currency === 'KRW' ? (item.id === FX_TICKER ? 5 : 100) : 1
+          );
+          minVal -= pad;
+          maxVal += pad;
+        } else {
+          const span = maxVal - minVal;
+          minVal -= span * 0.16;
+          maxVal += span * 0.16;
+        }
+
+        const leftPad = 14;
+        const rightPad = w < 420 ? 74 : 88;
+        const topPad = 22;
+        const bottomPad = 28;
+        const plotW = Math.max(w - leftPad - rightPad, 40);
+        const plotH = Math.max(h - topPad - bottomPad, 40);
+
+        const yForPrice = (val) => topPad + plotH - ((val - minVal) / (maxVal - minVal)) * plotH;
+
+        // Horizontal grid & Y-axis labels
+        const rows = 4;
+        ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+
+        for (let i = 0; i <= rows; i++) {
+          const frac = i / rows;
+          const v = maxVal - frac * (maxVal - minVal);
+          const y = topPad + frac * plotH;
+
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(leftPad, y);
+          ctx.lineTo(leftPad + plotW, y);
+          ctx.stroke();
+
+          ctx.fillStyle = '#64748b';
+          ctx.fillText(formatAxisValue(v, item), leftPad + plotW + 8, y);
+        }
+
+        // Previous close dashed baseline
+        const baseY = yForPrice(baseline);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(leftPad, baseY);
+        ctx.lineTo(leftPad + plotW, baseY);
+        ctx.stroke();
+        ctx.restore();
+
+        const n = series.length;
+        const points = series.map((pt, idx) => ({
+          x: n === 1 ? leftPad + plotW / 2 : leftPad + (idx / (n - 1)) * plotW,
+          y: yForPrice(pt.price),
+          time: pt.time,
+          price: pt.price,
+          delta: pt.delta
+        }));
+        chartState.coords = points;
+
+        // Area gradient fill
+        const grad = ctx.createLinearGradient(0, topPad, 0, topPad + plotH);
+        grad.addColorStop(0, fillTop);
+        grad.addColorStop(1, fillBottom);
+
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, topPad + plotH);
+        points.forEach((p) => ctx.lineTo(p.x, p.y));
+        ctx.lineTo(points[points.length - 1].x, topPad + plotH);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // Main trend line
+        ctx.save();
+        ctx.strokeStyle = lineStroke;
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        points.forEach((p, idx) => {
+          if (idx === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        });
+        ctx.stroke();
+        ctx.restore();
+
+        // X-axis time labels
+        ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillStyle = '#64748b';
+        ctx.textBaseline = 'top';
+        const tickIndices = new Set([0, Math.floor((n - 1) / 2), n - 1]);
+        tickIndices.forEach((idx) => {
+          const p = points[idx];
+          if (!p) return;
+          if (idx === 0) ctx.textAlign = 'left';
+          else if (idx === n - 1) ctx.textAlign = 'right';
+          else ctx.textAlign = 'center';
+          ctx.fillText(p.time, p.x, topPad + plotH + 8);
+        });
+
+        // Data points & hover point
+        points.forEach((p, idx) => {
+          const isLast = idx === points.length - 1;
+          const isHover = idx === chartState.hoverIdx;
+
+          if (isLast) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 7.5, 0, Math.PI * 2);
+            ctx.fillStyle = aboveBaseline ? 'rgba(16, 185, 129, 0.25)' : 'rgba(244, 63, 94, 0.25)';
+            ctx.fill();
+          }
+
+          if (isLast || isHover || n <= 16) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, isHover ? 5 : isLast ? 4 : 2.8, 0, Math.PI * 2);
+            ctx.fillStyle = isHover ? '#38bdf8' : lineStroke;
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#090d16';
+            ctx.stroke();
+          }
+        });
+
+        // Crosshair vertical line on hover/touch
+        if (chartState.hoverIdx >= 0 && chartState.hoverIdx < points.length) {
+          const activePt = points[chartState.hoverIdx];
+          ctx.save();
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(activePt.x, topPad);
+          ctx.lineTo(activePt.x, topPad + plotH);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function hideHoverTooltip() {
+        if (el.chartHoverBox) {
+          el.chartHoverBox.classList.add('hidden');
+        }
+      }
+
+      function updateHoverAtClientX(clientX) {
+        const canvas = el.trendCanvas;
+        const wrap = el.trendCanvasWrap;
+        const box = el.chartHoverBox;
+        const item = getActiveItem();
+        if (!canvas || !wrap || !box || !item || !chartState.coords.length) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const xLocal = clientX - rect.left;
+
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        chartState.coords.forEach((pt, idx) => {
+          const d = Math.abs(pt.x - xLocal);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = idx;
+          }
+        });
+
+        chartState.hoverIdx = bestIdx;
+        const pt = chartState.coords[bestIdx];
+        const prevClose = item.prevClose > 0 ? item.prevClose : pt.price;
+        const diffFromPrev = pt.price - prevClose;
+        const pctFromPrev = prevClose > 0 ? (diffFromPrev / prevClose) * 100 : 0;
+
+        if (el.hoverTimeText) el.hoverTimeText.textContent = `시각: ${pt.time}`;
+        if (el.hoverPriceText) {
+          el.hoverPriceText.textContent = formatQuoteValue(pt.price, item);
+        }
+        if (el.hoverDeltaText) {
+          el.hoverDeltaText.className = `font-mono text-[11px] ${
+            diffFromPrev >= 0 ? 'text-emerald-400' : 'text-rose-400'
+          }`;
+          el.hoverDeltaText.textContent = `전일 대비 ${formatSignedDelta(
+            diffFromPrev,
+            item,
+            true
+          )} (${formatPct(pctFromPrev)})`;
+        }
+
+        const wrapRect = wrap.getBoundingClientRect();
+        const boxW = box.offsetWidth || 200;
+        const boxH = box.offsetHeight || 72;
+        let leftPos = pt.x + 12;
+        if (leftPos + boxW > wrapRect.width - 8) {
+          leftPos = pt.x - boxW - 12;
+        }
+        leftPos = Math.max(8, Math.min(leftPos, Math.max(8, wrapRect.width - boxW - 8)));
+        const topPos = Math.max(8, Math.min(pt.y - boxH / 2, Math.max(8, wrapRect.height - boxH - 8)));
+
+        box.style.left = `${leftPos}px`;
+        box.style.top = `${topPos}px`;
+        box.classList.remove('hidden');
+
+        renderTrendCanvas();
+      }
+
+      function renderAllViews() {
+        renderHeaderAndSourceBanner();
+        renderCardsAndTabs();
+        renderDetailAndLogTable();
+        renderTrendCanvas();
+      }
+
+      // Normalize relay response payloads ({ ok, source, updatedAt, quotes } or flat array/object)
+      function extractQuoteMapFromPayload(payload) {
+        if (!payload || typeof payload !== 'object') return null;
+
+        if (payload.quotes && typeof payload.quotes === 'object' && !Array.isArray(payload.quotes)) {
+          return payload.quotes;
+        }
+
+        if (Array.isArray(payload.quotes)) {
+          const out = {};
+          payload.quotes.forEach((row) => {
+            const sym = row && (row.symbol || row.ticker || row.id);
+            if (sym) out[sym] = row;
+          });
+          return out;
+        }
+
+        if (Array.isArray(payload.result)) {
+          const out = {};
+          payload.result.forEach((row) => {
+            const sym = row && (row.symbol || row.ticker || row.id);
+            if (sym) out[sym] = row;
+          });
+          return out;
+        }
+
+        if (!Array.isArray(payload)) {
+          return payload;
+        }
+
+        return null;
+      }
+
+      async function fetchQuotesFromRelay() {
+        try {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timeoutId = controller ? setTimeout(() => controller.abort(), 5500) : null;
+
+          const res = await fetch(WORKER_RELAY_URL, {
+            cache: 'no-store',
+            signal: controller ? controller.signal : undefined
+          });
+          if (timeoutId) clearTimeout(timeoutId);
+
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+
+          const payload = await res.json();
+          if (payload && payload.ok === false) {
+            throw new Error(payload.error || '릴레이 ok:false 응답');
+          }
+
+          const map = extractQuoteMapFromPayload(payload);
+          if (!map) {
+            throw new Error('응답 JSON 형식 불일치');
+          }
+
+          const normalized = {};
+          SYMBOLS.forEach((sym) => {
+            const entry = map[sym];
+            if (entry === undefined || entry === null) return;
+
+            const price =
+              typeof entry === 'number'
+                ? entry
+                : Number(
+                    entry.price ??
+                      entry.regularMarketPrice ??
+                      entry.lastPrice ??
+                      entry.exchange_rate ??
+                      entry.close
+                  );
+
+            const prevClose =
+              typeof entry === 'object' && entry !== null
+                ? Number(
+                    entry.prevClose ??
+                      entry.previousClose ??
+                      entry.regularMarketPreviousClose ??
+                      price
+                  )
+                : price;
+
+            if (Number.isFinite(price) && price > 0) {
+              normalized[sym] = {
+                price,
+                prevClose: Number.isFinite(prevClose) && prevClose > 0 ? prevClose : price,
+                source: typeof entry === 'object' && entry !== null ? entry.source : undefined
+              };
+            }
+          });
+
+          if (Object.keys(normalized).length === 0) {
+            throw new Error('유효한 시세 항목이 없습니다.');
+          }
+
+          const payloadSource = typeof payload.source === 'string' ? payload.source : 'live';
+          const isRelayLive =
+            payloadSource === 'live' ||
+            payloadSource === 'partial-live' ||
+            Object.values(normalized).some((q) => q.source === 'live');
+
+          return {
+            isLive: isRelayLive,
+            relaySource: payloadSource,
+            updatedAt: payload.updatedAt || '',
+            source: isRelayLive ? 'Cloudflare Workers 릴레이' : '릴레이 폴백 응답',
+            detail: isRelayLive
+              ? `릴레이(${payloadSource})에서 실시간 시세를 수신했습니다.`
+              : `릴레이가 폴백(${payloadSource}) 시세를 반환했습니다.`,
+            quotes: normalized
+          };
+        } catch (err) {
+          const reason = err && err.message ? err.message : '네트워크·CORS·샌드박스 제한';
+          const simulated = {};
+
+          appState.items.forEach((item) => {
+            const jitter = (Math.random() - 0.48) * (item.id === FX_TICKER ? 0.0008 : 0.0022);
+            const nextPrice =
+              item.currency === 'KRW'
+                ? item.id === FX_TICKER
+                  ? Math.max(500, Number((item.price * (1 + jitter)).toFixed(2)))
+                  : Math.max(100, Math.round((item.price * (1 + jitter)) / 50) * 50)
+                : Math.max(0.01, Number((item.price * (1 + jitter)).toFixed(2)));
+            simulated[item.id] = { price: nextPrice, prevClose: item.prevClose };
+          });
+
+          return {
+            isLive: false,
+            relaySource: 'fallback',
+            updatedAt: '',
+            source: '폴백 / 시뮬레이션 데이터',
+            detail: `릴레이 호출 실패(${reason})로 폴백·시뮬레이션 시세로 전환되었습니다.`,
+            quotes: simulated
+          };
+        }
+      }
+
+      async function runQuoteUpdate(isManual) {
+        if (fetchingNow) return;
+        fetchingNow = true;
+        appState.countdown = AUTO_INTERVAL_SEC;
+        renderHeaderAndSourceBanner();
+
+        try {
+          const { isLive, relaySource, source, detail, quotes } = await fetchQuotesFromRelay();
+          const stamp = nowClockStr();
+
+          if (quotes[FX_TICKER] && Number(quotes[FX_TICKER].price) > 0) {
+            appState.fx = Number(quotes[FX_TICKER].price);
+          }
+
+          appState.items.forEach((item) => {
+            const q = quotes[item.id];
+            if (q && Number(q.price) > 0) {
+              if (Number(q.prevClose) > 0) {
+                item.prevClose = Number(q.prevClose);
+              }
+              appendQuoteTick(item, Number(q.price), stamp);
+            }
+          });
+
+          appState.lastSync = stamp;
+          appState.connMode = isLive ? 'live' : 'fallback';
+          appState.connLabel = isLive
+            ? `LIVE RELAY (${relaySource})`
+            : 'FALLBACK / SIM';
+          appState.sourceDetail = detail;
+
+          renderAllViews();
+          saveStateToStorage();
+
+          if (isManual) {
+            showNotice(
+              `[${source}] 시세 및 환율(${getFxRate().toFixed(2)}원)을 갱신했습니다 (${stamp}). ${detail}`,
+              isLive ? 'success' : 'warn'
+            );
+          }
+        } catch (err) {
+          const msg = err && err.message ? err.message : '갱신 오류';
+          appState.connMode = 'fallback';
+          appState.connLabel = 'FALLBACK / SIM';
+          appState.sourceDetail = msg;
+          renderHeaderAndSourceBanner();
+          showNotice(`시세 갱신 안내: ${msg}`, 'warn');
+        } finally {
+          fetchingNow = false;
+        }
+      }
+
+      function startAutoTimer() {
+        if (timerHandle) clearInterval(timerHandle);
+        timerHandle = setInterval(() => {
+          if (!appState.autoRefresh) return;
+          if (appState.countdown > 1) {
+            appState.countdown -= 1;
+            renderHeaderAndSourceBanner();
+          } else {
+            appState.countdown = AUTO_INTERVAL_SEC;
+            runQuoteUpdate(false);
+          }
+        }, 1000);
+      }
+
+      function bindEvents() {
+        if (typeof ResizeObserver !== 'undefined' && el.trendCanvasWrap) {
+          const ro = new ResizeObserver(() => renderTrendCanvas());
+          ro.observe(el.trendCanvasWrap);
+        }
+        window.addEventListener('resize', renderTrendCanvas);
+
+        if (el.toggleAutoBtn) {
+          el.toggleAutoBtn.addEventListener('click', () => {
+            appState.autoRefresh = !appState.autoRefresh;
+            if (appState.autoRefresh) {
+              appState.countdown = AUTO_INTERVAL_SEC;
+              runQuoteUpdate(false);
+            } else {
+              appState.connLabel =
+                appState.connMode === 'live' ? 'LIVE RELAY · 자동 갱신 일시정지' : 'FALLBACK / SIM · 일시정지';
+            }
+            renderHeaderAndSourceBanner();
+            saveStateToStorage();
+          });
+        }
+
+        if (el.manualFetchBtn) {
+          el.manualFetchBtn.addEventListener('click', () => {
+            runQuoteUpdate(true);
+          });
+        }
+
+        if (el.clearLogsBtn) {
+          el.clearLogsBtn.addEventListener('click', () => {
+            const item = getActiveItem();
+            if (!item) return;
+            const stamp = nowClockStr();
+            item.logs = [{ time: stamp, price: item.price, delta: 0 }];
+            chartState.hoverIdx = -1;
+            hideHoverTooltip();
+            renderAllViews();
+            saveStateToStorage();
+            showNotice(`${item.shortName} 시세 변동 로그를 초기화했습니다.`, 'warn');
+          });
+        }
+
+        if (el.trendCanvas) {
+          el.trendCanvas.addEventListener('mousemove', (e) => updateHoverAtClientX(e.clientX));
+          el.trendCanvas.addEventListener('mouseleave', () => {
+            chartState.hoverIdx = -1;
+            hideHoverTooltip();
+            renderTrendCanvas();
+          });
+          el.trendCanvas.addEventListener(
+            'touchstart',
+            (e) => {
+              if (e.touches && e.touches.length > 0) {
+                updateHoverAtClientX(e.touches[0].clientX);
+              }
+            },
+            { passive: true }
+          );
+          el.trendCanvas.addEventListener(
+            'touchmove',
+            (e) => {
+              if (e.touches && e.touches.length > 0) {
+                updateHoverAtClientX(e.touches[0].clientX);
+              }
+            },
+            { passive: true }
+          );
+          el.trendCanvas.addEventListener('touchend', () => {
+            chartState.hoverIdx = -1;
+            hideHoverTooltip();
+            renderTrendCanvas();
+          });
+        }
+      }
+
+      function initDashboard() {
+        try {
+          bindEvents();
+          renderAllViews();
+          requestAnimationFrame(renderTrendCanvas);
+          runQuoteUpdate(false);
+          startAutoTimer();
+        } catch (err) {
+          const msg = err && err.message ? err.message : '초기화 오류';
+          showNotice(`대시보드 실행 오류: ${msg}`, 'error');
+        }
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initDashboard);
+      } else {
+        initDashboard();
+      }
+    })();
+  </script>
+</body>
+</html>
